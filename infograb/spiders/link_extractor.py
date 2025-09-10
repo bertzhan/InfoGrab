@@ -97,9 +97,12 @@ class LinkExtractorSpider(scrapy.Spider):
                 # 如果没有直接文本，尝试获取子元素的文本
                 text = ''.join(link.css('*::text').getall()).strip()
             
-            # 检查文本长度，如果超过50个字符则跳过处理
-            if text and len(text) > 50:
-                self.logger.debug(f"链接文本过长({len(text)}字符)，跳过处理: {text[:50]}...")
+            # 检查文本长度，如果小于5个字符或超过50个字符则跳过处理
+            if text and (len(text) < 5 or len(text) > 50):
+                if len(text) < 5:
+                    self.logger.debug(f"链接文本过短({len(text)}字符)，跳过处理: {text}")
+                else:
+                    self.logger.debug(f"链接文本过长({len(text)}字符)，跳过处理: {text[:50]}...")
                 continue
             
             # 处理相对URL
@@ -154,9 +157,12 @@ class LinkExtractorSpider(scrapy.Spider):
             if title:
                 title = title.strip()
                 if title:
-                    # 检查标题长度，如果超过50个字符则跳过处理
-                    if len(title) > 50:
-                        self.logger.debug(f"标题过长({len(title)}字符)，跳过处理: {title[:50]}...")
+                    # 检查标题长度，如果小于5个字符或超过50个字符则跳过处理
+                    if len(title) < 5 or len(title) > 50:
+                        if len(title) < 5:
+                            self.logger.debug(f"标题过短({len(title)}字符)，跳过处理: {title}")
+                        else:
+                            self.logger.debug(f"标题过长({len(title)}字符)，跳过处理: {title[:50]}...")
                         return  # 跳过这个item，不yield
                     
                     item['text'] = title
