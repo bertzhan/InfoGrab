@@ -358,8 +358,9 @@ class SmartLinkExtractorSpider(scrapy.Spider):
                                 text_parts.append(child_text)
                         text = ' '.join(text_parts).strip()
                     
-                    # 检查文本长度，如果小于5个字符或超过50个字符则跳过处理
-                    if text and (len(text) < 5 or len(text) > 50):
+                    # 检查文本长度，如果小于5个字符或超过100个字符则跳过处理
+                    # 对于学术论文标题，允许更长的长度
+                    if text and (len(text) < 5 or len(text) > 100):
                         if len(text) < 5:
                             self.logger.debug(f"链接文本过短({len(text)}字符)，跳过处理: {text}")
                         else:
@@ -470,7 +471,7 @@ class SmartLinkExtractorSpider(scrapy.Spider):
             # 检查是否是验证码页面或反爬虫页面
             if self._is_anti_bot_page(response):
                 self.logger.warning(f"检测到反爬虫页面，跳过URL: {response.url}")
-                raise DropItem(f"反爬虫页面，跳过: {response.url}")
+                raise Item(f"反爬虫页面，跳过: {response.url}")
             
             # 尝试从head中获取title
             title = response.css('head title::text').get()
@@ -478,8 +479,8 @@ class SmartLinkExtractorSpider(scrapy.Spider):
             if title:
                 title = title.strip()
                 if title and len(title) >= 5:  # 确保title至少5个字符
-                    # 检查标题长度，如果超过50个字符则跳过处理
-                    if len(title) > 50:
+                    # 检查标题长度，对于学术论文标题允许更长的长度
+                    if len(title) > 100:
                         self.logger.debug(f"标题过长({len(title)}字符)，跳过处理: {title[:50]}...")
                         raise DropItem(f"标题过长，跳过: {response.url}")
                     
@@ -492,8 +493,8 @@ class SmartLinkExtractorSpider(scrapy.Spider):
                     h1_text = response.css('h1::text').get()
                     if h1_text and len(h1_text.strip()) >= 5:
                         h1_text = h1_text.strip()
-                        # 检查h1文本长度
-                        if len(h1_text) > 50:
+                        # 检查h1文本长度，对于学术论文标题允许更长的长度
+                        if len(h1_text) > 100:
                             self.logger.debug(f"H1文本过长({len(h1_text)}字符)，跳过处理: {h1_text[:50]}...")
                             raise DropItem(f"H1文本过长，跳过: {response.url}")
                         
@@ -506,8 +507,8 @@ class SmartLinkExtractorSpider(scrapy.Spider):
                 h1_text = response.css('h1::text').get()
                 if h1_text and len(h1_text.strip()) >= 5:
                     h1_text = h1_text.strip()
-                    # 检查h1文本长度
-                    if len(h1_text) > 50:
+                    # 检查h1文本长度，对于学术论文标题允许更长的长度
+                    if len(h1_text) > 100:
                         self.logger.debug(f"H1文本过长({len(h1_text)}字符)，跳过处理: {h1_text[:50]}...")
                         raise DropItem(f"H1文本过长，跳过: {response.url}")
                     

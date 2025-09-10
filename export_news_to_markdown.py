@@ -154,7 +154,7 @@ def format_markdown(news_data, hours):
             # 清理文本，移除特殊字符
             clean_text = news['text'].replace('\n', ' ').replace('\r', ' ').strip()
             if not clean_text:
-                clean_text = "无标题"
+                continue
             
             # 格式化时间
             created_time = news['created_at'].strftime('%Y-%m-%d %H:%M')

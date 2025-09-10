@@ -11,16 +11,32 @@ sites:
     url: "https://www.36kr.com"
     mode: "js"
     pattern: "/p/"
-    
+
   - name: "华尔街日报"
     url: "https://cn.wsj.com"
-    mode: "static"
+    mode: "js"
     pattern: "/articles/"
   
   - name: "FT中文网"
     url: "https://www.ftchinese.com"
-    mode: "static"
+    mode: "js"
     pattern: "/story/"
+
+  - name: "哈佛商业评论"
+    url: "https://www.hbr-caijing.com"
+    mode: "js"
+    pattern: "/article/"
+  
+  - name: "财新网"
+    url: "https://www.caixin.com"
+    mode: "js"
+    pattern: "/20"
+  
+  - name: "Daily Papers"
+    url: "https://huggingface.co/papers"
+    mode: "js"
+    pattern: "/papers/"
+
 # 全局设置
 global_settings:
   fetch_titles: true
