@@ -1,0 +1,401 @@
+import scrapy
+from urllib.parse import urljoin, urlparse
+from infograb.items import LinkItem
+from selenium import webdriver
+from selenium.webdriver.chrome.service import Service
+from selenium.webdriver.chrome.options import Options
+from selenium.webdriver.common.by import By
+from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.support import expected_conditions as EC
+from webdriver_manager.chrome import ChromeDriverManager
+import time
+import yaml
+import os
+
+
+class JsLinkExtractorSpider(scrapy.Spider):
+    name = 'js_link_extractor'
+    
+    # 允许处理反爬虫状态码
+    handle_httpstatus_list = [401, 403, 429, 503]
+    
+    def __init__(self, url=None, wait_time=3, headless=True, fetch_titles=True, *args, **kwargs):
+        super(JsLinkExtractorSpider, self).__init__(*args, **kwargs)
+        if url:
+            # 标准化URL，如果没有协议前缀则自动添加https://
+            if not url.startswith(('http://', 'https://')):
+                url = 'https://' + url
+            self.start_urls = [url]
+        else:
+            self.start_urls = ['https://example.com']  # 默认URL
+        
+        self.wait_time = int(wait_time)  # 等待JavaScript加载的时间
+        self.headless = headless.lower() == 'true' if isinstance(headless, str) else headless
+        self.fetch_titles = fetch_titles.lower() == 'true' if isinstance(fetch_titles, str) else fetch_titles
+        
+        # 初始化Selenium WebDriver
+        self.driver = None
+        self._setup_driver()
+        
+        # 加载网站配置
+        self.site_config = self._load_site_config()
+        
+        # 反爬虫检测状态
+        self.blocked_domains = set()  # 被阻止的域名
+        self.anti_crawler_codes = {401, 403, 429, 503}  # 反爬虫状态码
+        self.should_stop_processing = False  # 是否应该停止处理当前页面的链接
+    
+    def _is_domain_blocked(self, url):
+        """检查域名是否被反爬虫机制阻止"""
+        try:
+            parsed = urlparse(url)
+            domain = parsed.netloc.lower()
+            # 移除www前缀和端口号
+            if domain.startswith('www.'):
+                domain = domain[4:]
+            if ':' in domain:
+                domain = domain.split(':')[0]
+            return domain in self.blocked_domains
+        except Exception:
+            return False
+    
+    def _block_domain(self, url):
+        """将域名标记为被阻止"""
+        try:
+            parsed = urlparse(url)
+            domain = parsed.netloc.lower()
+            # 移除www前缀和端口号
+            if domain.startswith('www.'):
+                domain = domain[4:]
+            if ':' in domain:
+                domain = domain.split(':')[0]
+            self.blocked_domains.add(domain)
+            self.logger.warning(f"🚫 域名 {domain} 被标记为反爬虫阻止，将跳过该域名的所有后续URL")
+        except Exception as e:
+            self.logger.warning(f"标记域名失败: {e}")
+
+    def _setup_driver(self):
+        """设置Chrome WebDriver"""
+        try:
+            chrome_options = Options()
+            if self.headless:
+                chrome_options.add_argument('--headless')
+            chrome_options.add_argument('--no-sandbox')
+            chrome_options.add_argument('--disable-dev-shm-usage')
+            chrome_options.add_argument('--disable-gpu')
+            chrome_options.add_argument('--window-size=1920,1080')
+            chrome_options.add_argument('--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36')
+            
+            # 自动下载和管理ChromeDriver
+            service = Service(ChromeDriverManager().install())
+            self.driver = webdriver.Chrome(service=service, options=chrome_options)
+            self.driver.set_page_load_timeout(30)
+            
+            self.logger.info("Chrome WebDriver 初始化成功")
+        except Exception as e:
+            self.logger.error(f"WebDriver 初始化失败: {e}")
+            raise
+    
+    def parse(self, response):
+        """
+        使用Selenium解析页面，提取所有href链接和对应的文本
+        """
+        # 检查是否遇到反爬虫响应
+        if response.status in self.anti_crawler_codes:
+            self.logger.warning(f"🚫 检测到反爬虫响应 {response.status}，停止处理该域名: {response.url}")
+            self._block_domain(response.url)
+            return
+        
+        current_url = response.url
+        
+        try:
+            # 使用Selenium加载页面
+            self.driver.get(current_url)
+            
+            # 等待页面加载完成
+            WebDriverWait(self.driver, 10).until(
+                EC.presence_of_element_located((By.TAG_NAME, "body"))
+            )
+            
+            # 额外等待JavaScript执行
+            time.sleep(self.wait_time)
+            
+            # 滚动页面以触发懒加载
+            self._scroll_page()
+            
+            # 提取所有链接
+            links = self.driver.find_elements(By.CSS_SELECTOR, 'a[href]')
+            
+            # 重置停止处理标志
+            self.should_stop_processing = False
+            
+            for link in links:
+                # 检查是否应该停止处理
+                if self.should_stop_processing:
+                    self.logger.info("🚫 检测到反爬虫页面，停止处理当前页面的剩余链接")
+                    break
+                try:
+                    # 提取href属性
+                    href = link.get_attribute('href')
+                    if not href:
+                        continue
+                    
+                    # 提取链接文本
+                    text = link.text.strip()
+                    if not text:
+                        # 如果没有直接文本，尝试获取子元素的文本
+                        child_elements = link.find_elements(By.XPATH, './/*')
+                        text_parts = []
+                        for child in child_elements:
+                            child_text = child.text.strip()
+                            if child_text:
+                                text_parts.append(child_text)
+                        text = ' '.join(text_parts).strip()
+                    
+                    # 检查文本长度，如果超过50个字符则跳过处理
+                    if text and len(text) > 50:
+                        self.logger.debug(f"链接文本过长({len(text)}字符)，跳过处理: {text[:50]}...")
+                        continue
+                    
+                    # 处理相对URL
+                    absolute_url = urljoin(current_url, href)
+                    
+                    # 检查域名是否被阻止
+                    if self._is_domain_blocked(absolute_url):
+                        self.logger.debug(f"域名已被阻止，跳过URL: {absolute_url}")
+                        continue
+                    
+                    # 应用URL模式过滤
+                    if not self._should_include_url(absolute_url):
+                        continue
+                    
+                    # 创建item
+                    item = LinkItem()
+                    item['url'] = absolute_url
+                    item['text'] = text if text else ''
+                    item['source_url'] = current_url
+                    
+                    # 如果text为空且启用了title获取功能，则请求获取title
+                    if not item['text'] and self.fetch_titles:
+                        yield scrapy.Request(
+                            url=item['url'],
+                            callback=self.parse_title,
+                            meta={'item': item},
+                            dont_filter=True
+                        )
+                    else:
+                        yield item
+                    
+                except Exception as e:
+                    self.logger.warning(f"处理链接时出错: {e}")
+                    continue
+            
+            self.logger.info(f'从 {current_url} 提取了 {len(links)} 个链接')
+            
+        except Exception as e:
+            self.logger.error(f"解析页面时出错: {e}")
+        finally:
+            # 关闭WebDriver
+            if self.driver:
+                self.driver.quit()
+    
+    def _scroll_page(self):
+        """滚动页面以触发懒加载"""
+        try:
+            # 获取页面高度
+            last_height = self.driver.execute_script("return document.body.scrollHeight")
+            
+            while True:
+                # 滚动到页面底部
+                self.driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
+                
+                # 等待新内容加载
+                time.sleep(1)
+                
+                # 计算新的页面高度
+                new_height = self.driver.execute_script("return document.body.scrollHeight")
+                
+                # 如果页面高度没有变化，说明没有更多内容
+                if new_height == last_height:
+                    break
+                    
+                last_height = new_height
+                
+        except Exception as e:
+            self.logger.warning(f"滚动页面时出错: {e}")
+    
+    def parse_title(self, response):
+        """
+        解析页面title，用于填充空的链接文本
+        """
+        # 检查是否遇到反爬虫响应
+        if response.status in self.anti_crawler_codes:
+            self.logger.warning(f"🚫 检测到反爬虫响应 {response.status}，停止处理该域名: {response.url}")
+            self._block_domain(response.url)
+            # 设置停止处理标志，让主循环跳出
+            self.should_stop_processing = True
+            return
+        
+        item = response.meta['item']
+        
+        try:
+            # 尝试从head中获取title
+            title = response.css('head title::text').get()
+            
+            if title:
+                title = title.strip()
+                if title:
+                    # 检查标题长度，如果超过50个字符则跳过处理
+                    if len(title) > 50:
+                        self.logger.debug(f"标题过长({len(title)}字符)，跳过处理: {title[:50]}...")
+                        return  # 跳过这个item，不yield
+                    
+                    item['text'] = title
+                    self.logger.debug(f"获取到title: {title[:50]}...")
+                else:
+                    # 如果title为空，尝试从h1标签获取
+                    h1_text = response.css('h1::text').get()
+                    if h1_text:
+                        h1_text = h1_text.strip()
+                        # 检查h1文本长度
+                        if len(h1_text) > 50:
+                            self.logger.debug(f"H1文本过长({len(h1_text)}字符)，跳过处理: {h1_text[:50]}...")
+                            return  # 跳过这个item，不yield
+                        
+                        item['text'] = h1_text
+                        self.logger.debug(f"使用h1作为title: {h1_text[:50]}...")
+                    else:
+                        # 如果h1也没有，使用URL的最后部分
+                        url_parts = response.url.split('/')
+                        if url_parts:
+                            last_part = url_parts[-1]
+                            if last_part and '.' not in last_part:
+                                item['text'] = last_part
+                            else:
+                                item['text'] = response.url
+                        else:
+                            item['text'] = response.url
+            else:
+                # 如果没有title，尝试其他方式获取文本
+                h1_text = response.css('h1::text').get()
+                if h1_text:
+                    h1_text = h1_text.strip()
+                    # 检查h1文本长度
+                    if len(h1_text) > 50:
+                        self.logger.debug(f"H1文本过长({len(h1_text)}字符)，跳过处理: {h1_text[:50]}...")
+                        return  # 跳过这个item，不yield
+                    
+                    item['text'] = h1_text
+                else:
+                    # 使用URL作为fallback
+                    item['text'] = response.url
+                    
+        except Exception as e:
+            self.logger.warning(f"获取title时出错: {e}")
+            item['text'] = response.url
+        
+        yield item
+    
+    def _load_site_config(self):
+        """加载网站配置文件"""
+        try:
+            config_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'sites_config.yaml')
+            if os.path.exists(config_path):
+                with open(config_path, 'r', encoding='utf-8') as f:
+                    config = yaml.safe_load(f)
+                    return config.get('sites', [])
+            return []
+        except Exception as e:
+            self.logger.warning(f"加载网站配置失败: {e}")
+            return []
+    
+    def _get_site_pattern(self, url):
+        """根据URL获取对应的网站模式"""
+        try:
+            parsed = urlparse(url)
+            source_domain = parsed.netloc.lower()
+            
+            # 移除www前缀和端口号进行匹配
+            if source_domain.startswith('www.'):
+                source_domain = source_domain[4:]
+            if ':' in source_domain:
+                source_domain = source_domain.split(':')[0]
+            
+            for site in self.site_config:
+                site_url = site.get('url', '')
+                if site_url:
+                    site_parsed = urlparse(site_url)
+                    site_domain = site_parsed.netloc.lower()
+                    if site_domain.startswith('www.'):
+                        site_domain = site_domain[4:]
+                    if ':' in site_domain:
+                        site_domain = site_domain.split(':')[0]
+                    
+                    if source_domain == site_domain:
+                        return site.get('pattern', '')
+            
+            return ''  # 如果没有找到匹配的配置，返回空字符串（接受所有URL）
+        except Exception as e:
+            self.logger.warning(f"获取网站模式失败: {e}")
+            return ''
+    
+    def _should_include_url(self, url):
+        """判断URL是否应该被包含（基于域名和模式过滤）"""
+        # 获取当前爬取的网站域名
+        current_domain = self._get_current_site_domain()
+        if not current_domain:
+            # 如果无法获取当前域名，接受所有URL
+            return True
+        
+        # 检查URL是否属于当前爬取的网站域名
+        if not self._is_same_domain(url, current_domain):
+            self.logger.debug(f"URL域名不匹配，跳过处理: {url}")
+            return False
+        
+        # 如果URL属于当前域名，检查是否有pattern限制
+        pattern = self._get_site_pattern(url)
+        if pattern:
+            # 检查URL是否包含指定的模式
+            return pattern in url
+        else:
+            # 如果没有pattern限制，接受该域名下的所有URL
+            return True
+    
+    def _get_current_site_domain(self):
+        """获取当前爬取的网站域名"""
+        try:
+            if self.start_urls:
+                parsed = urlparse(self.start_urls[0])
+                domain = parsed.netloc.lower()
+                # 移除www前缀和端口号
+                if domain.startswith('www.'):
+                    domain = domain[4:]
+                if ':' in domain:
+                    domain = domain.split(':')[0]
+                return domain
+            return None
+        except Exception as e:
+            self.logger.warning(f"获取当前网站域名失败: {e}")
+            return None
+    
+    def _is_same_domain(self, url, target_domain):
+        """检查URL是否属于目标域名"""
+        try:
+            parsed = urlparse(url)
+            url_domain = parsed.netloc.lower()
+            # 移除www前缀和端口号
+            if url_domain.startswith('www.'):
+                url_domain = url_domain[4:]
+            if ':' in url_domain:
+                url_domain = url_domain.split(':')[0]
+            
+            return url_domain == target_domain
+        except Exception as e:
+            self.logger.warning(f"检查域名匹配失败: {e}")
+            return False
+
+    def closed(self, reason):
+        """爬虫关闭时清理资源"""
+        if self.driver:
+            self.driver.quit()
+            self.logger.info("WebDriver 已关闭")
