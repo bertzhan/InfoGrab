@@ -14,7 +14,7 @@ sites:
 
   - name: "新华网"
     url: "https://www.news.cn"
-    mode: "static"
+    mode: "js"
     pattern: "/politics/"
   
   - name: "36氪"

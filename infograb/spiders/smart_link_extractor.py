@@ -13,6 +13,7 @@ import re
 import yaml
 import os
 from scrapy.exceptions import DropItem
+from redis_config import RedisConfig
 
 
 class SmartLinkExtractorSpider(scrapy.Spider):
@@ -43,6 +44,12 @@ class SmartLinkExtractorSpider(scrapy.Spider):
         self.blocked_domains = set()  # 被阻止的域名
         self.anti_crawler_codes = {401, 403, 429, 503}  # 反爬虫状态码
         self.should_stop_processing = False  # 是否应该停止处理当前页面的链接
+        
+        # 初始化Redis缓存
+        self.redis_config = RedisConfig()
+        if not self.redis_config.test_connection():
+            self.logger.warning("⚠️ Redis连接失败，将跳过缓存检查")
+            self.redis_config = None
     
     def _is_domain_blocked(self, url):
         """检查域名是否被反爬虫机制阻止"""
@@ -115,6 +122,11 @@ class SmartLinkExtractorSpider(scrapy.Spider):
             if self.should_stop_processing:
                 self.logger.info("🚫 检测到反爬虫页面，停止处理当前页面的剩余链接")
                 break
+            
+            # 检查Redis缓存，如果URL已缓存则跳过
+            if self.redis_config and self.redis_config.is_url_cached(link_data['url']):
+                self.logger.debug(f"🔄 URL已缓存，跳过处理: {link_data['url']}")
+                continue
                 
             item = LinkItem()
             item['url'] = link_data['url']

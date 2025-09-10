@@ -11,6 +11,7 @@ from webdriver_manager.chrome import ChromeDriverManager
 import time
 import yaml
 import os
+from redis_config import RedisConfig
 
 
 class JsLinkExtractorSpider(scrapy.Spider):
@@ -44,6 +45,12 @@ class JsLinkExtractorSpider(scrapy.Spider):
         self.blocked_domains = set()  # 被阻止的域名
         self.anti_crawler_codes = {401, 403, 429, 503}  # 反爬虫状态码
         self.should_stop_processing = False  # 是否应该停止处理当前页面的链接
+        
+        # 初始化Redis缓存
+        self.redis_config = RedisConfig()
+        if not self.redis_config.test_connection():
+            self.logger.warning("⚠️ Redis连接失败，将跳过缓存检查")
+            self.redis_config = None
     
     def _is_domain_blocked(self, url):
         """检查域名是否被反爬虫机制阻止"""
@@ -172,6 +179,11 @@ class JsLinkExtractorSpider(scrapy.Spider):
                     if not self._should_include_url(absolute_url):
                         continue
                     
+                    # 检查Redis缓存，如果URL已缓存则跳过
+                    if self.redis_config and self.redis_config.is_url_cached(absolute_url):
+                        self.logger.debug(f"🔄 URL已缓存，跳过处理: {absolute_url}")
+                        continue
+                    
                     # 创建item
                     item = LinkItem()
                     item['url'] = absolute_url
@@ -271,16 +283,9 @@ class JsLinkExtractorSpider(scrapy.Spider):
                         item['text'] = h1_text
                         self.logger.debug(f"使用h1作为title: {h1_text[:50]}...")
                     else:
-                        # 如果h1也没有，使用URL的最后部分
-                        url_parts = response.url.split('/')
-                        if url_parts:
-                            last_part = url_parts[-1]
-                            if last_part and '.' not in last_part:
-                                item['text'] = last_part
-                            else:
-                                item['text'] = response.url
-                        else:
-                            item['text'] = response.url
+                        # 如果h1也没有，跳过处理这条数据
+                        self.logger.debug(f"无法获取标题，跳过处理: {response.url}")
+                        return  # 跳过这个item，不yield
             else:
                 # 如果没有title，尝试其他方式获取文本
                 h1_text = response.css('h1::text').get()
@@ -293,12 +298,14 @@ class JsLinkExtractorSpider(scrapy.Spider):
                     
                     item['text'] = h1_text
                 else:
-                    # 使用URL作为fallback
-                    item['text'] = response.url
+                    # 如果确实没有标题，跳过处理这条数据
+                    self.logger.debug(f"无法获取标题，跳过处理: {response.url}")
+                    return  # 跳过这个item，不yield
                     
         except Exception as e:
             self.logger.warning(f"获取title时出错: {e}")
-            item['text'] = response.url
+            self.logger.debug(f"获取标题出错，跳过处理: {response.url}")
+            return  # 跳过这个item，不yield
         
         yield item
     
