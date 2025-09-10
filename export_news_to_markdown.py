@@ -10,11 +10,26 @@ import argparse
 from datetime import datetime, timedelta
 import pymysql
 from urllib.parse import urlparse
+import yaml
 
 # 添加项目根目录到Python路径
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from database_config import DatabaseConfig
+
+
+def load_site_config():
+    """加载网站配置文件，获取网站顺序"""
+    try:
+        config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sites_config.yaml')
+        if os.path.exists(config_path):
+            with open(config_path, 'r', encoding='utf-8') as f:
+                config = yaml.safe_load(f)
+                return config.get('sites', [])
+        return []
+    except Exception as e:
+        print(f"⚠️ 加载网站配置失败: {e}")
+        return []
 
 
 def get_news_data(hours=168):
@@ -108,12 +123,30 @@ def format_markdown(news_data, hours):
             'updated_at': updated_at
         })
     
+    # 加载网站配置，获取网站顺序
+    site_config = load_site_config()
+    site_order = [site['name'] for site in site_config]
+    
     # 生成Markdown内容
     # 添加一级标题，使用当日日期
     today = datetime.now().strftime('%Y-%m-%d')
     markdown_content = f"# {today} 今日关注\n\n"
     
-    for source, news_list in grouped_news.items():
+    # 按照网站配置的顺序排列
+    ordered_sources = []
+    
+    # 首先添加配置文件中定义的网站（按顺序）
+    for site_name in site_order:
+        if site_name in grouped_news:
+            ordered_sources.append(site_name)
+    
+    # 然后添加配置文件中没有定义但数据库中有数据的网站
+    for source in grouped_news.keys():
+        if source not in ordered_sources:
+            ordered_sources.append(source)
+    
+    for source in ordered_sources:
+        news_list = grouped_news[source]
         # 网站名称作为二级标题
         markdown_content += f"## 📰 {source}\n\n"
         
@@ -133,7 +166,7 @@ def format_markdown(news_data, hours):
 """
         
         # 添加网站间的分隔
-        if len(grouped_news) > 1:
+        if len(ordered_sources) > 1:
             markdown_content += "\n\n"
     
     # 添加页脚
