@@ -13,7 +13,7 @@ import re
 import yaml
 import os
 from scrapy.exceptions import DropItem
-from redis_config import RedisConfig
+from config.redis_config import RedisConfig
 
 
 class SmartLinkExtractorSpider(scrapy.Spider):

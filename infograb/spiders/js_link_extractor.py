@@ -11,7 +11,7 @@ from webdriver_manager.chrome import ChromeDriverManager
 import time
 import yaml
 import os
-from redis_config import RedisConfig
+from config.redis_config import RedisConfig
 
 
 class JsLinkExtractorSpider(scrapy.Spider):

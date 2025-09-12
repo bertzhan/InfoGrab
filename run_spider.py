@@ -18,14 +18,16 @@ import subprocess
 import os
 import argparse
 
+# Add project root to path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from utils.url_utils import URLUtils
+from config.settings import settings
+
 
 def normalize_url(url):
-    """
-    标准化URL，如果没有协议前缀则自动添加https://
-    """
-    if not url.startswith(('http://', 'https://')):
-        url = 'https://' + url
-    return url
+    """Normalize URL by adding protocol if missing."""
+    return URLUtils.normalize_url(url)
 
 
 def main():
@@ -34,7 +36,7 @@ def main():
     parser.add_argument('--static', action='store_true', help='强制使用静态爬取模式')
     parser.add_argument('--js', action='store_true', help='强制使用JavaScript渲染模式')
     parser.add_argument('--visible', action='store_true', help='显示浏览器窗口（仅在使用--js时有效）')
-    parser.add_argument('--wait', type=int, default=3, help='JavaScript加载等待时间（秒，默认3秒）')
+    parser.add_argument('--wait', type=int, default=settings.DEFAULT_WAIT_TIME, help=f'JavaScript加载等待时间（秒，默认{settings.DEFAULT_WAIT_TIME}秒）')
     parser.add_argument('--no-titles', action='store_true', help='禁用自动获取空链接的title（默认启用）')
     
     args = parser.parse_args()

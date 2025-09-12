@@ -12,15 +12,12 @@ import os
 import sys
 from datetime import datetime
 from scrapy.exceptions import DropItem
-import yaml
 
-# 添加项目根目录到Python路径
+# Add project root directory to Python path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from redis_config import RedisConfig
-import pymysql
-from datetime import datetime
-from urllib.parse import urlparse
+from config import DatabaseConfig, RedisConfig
+from utils.url_utils import URLUtils
 
 
 class LinkExtractorPipeline:
@@ -52,64 +49,32 @@ class LinkExtractorPipeline:
 
 
 class MySQLPipeline:
-    """MySQL数据库存储pipeline"""
+    """MySQL database storage pipeline"""
     
-    def __init__(self, mysql_host, mysql_port, mysql_user, mysql_password, mysql_database):
-        self.mysql_host = mysql_host
-        self.mysql_port = mysql_port
-        self.mysql_user = mysql_user
-        self.mysql_password = mysql_password
-        self.mysql_database = mysql_database
+    def __init__(self):
+        self.db_config = DatabaseConfig()
         self.connection = None
         self.cursor = None
         self.inserted_count = 0
         self.duplicate_count = 0
-        self.site_config = self._load_site_config()
-    
-    def _load_site_config(self):
-        """加载网站配置文件"""
-        try:
-            config_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'sites_config.yaml')
-            if os.path.exists(config_path):
-                with open(config_path, 'r', encoding='utf-8') as f:
-                    config = yaml.safe_load(f)
-                    return config.get('sites', [])
-            return []
-        except Exception as e:
-            print(f"⚠️ 加载网站配置失败: {e}")
-            return []
         
     @classmethod
     def from_crawler(cls, crawler):
-        """从settings中获取数据库配置"""
-        return cls(
-            mysql_host=crawler.settings.get('MYSQL_HOST', 'localhost'),
-            mysql_port=crawler.settings.getint('MYSQL_PORT', 3306),
-            mysql_user=crawler.settings.get('MYSQL_USER', 'root'),
-            mysql_password=crawler.settings.get('MYSQL_PASSWORD', ''),
-            mysql_database=crawler.settings.get('MYSQL_DATABASE', 'infograb_db')
-        )
+        """Get database configuration from settings"""
+        return cls()
     
     def open_spider(self, spider):
-        """爬虫开始时连接数据库"""
+        """Connect to database when spider starts"""
         try:
-            self.connection = pymysql.connect(
-                host=self.mysql_host,
-                port=self.mysql_port,
-                user=self.mysql_user,
-                password=self.mysql_password,
-                database=self.mysql_database,
-                charset='utf8mb4',
-                autocommit=False
-            )
+            self.connection = self.db_config.get_connection()
             self.cursor = self.connection.cursor()
-            spider.logger.info(f'成功连接到MySQL数据库: {self.mysql_database}')
+            spider.logger.info(f'Successfully connected to MySQL database: {self.db_config.config["database"]}')
             
-            # 记录爬取任务开始
+            # Record crawl task start
             self._record_crawl_task_start(spider)
             
         except Exception as e:
-            spider.logger.error(f'连接MySQL数据库失败: {e}')
+            spider.logger.error(f'Failed to connect to MySQL database: {e}')
             raise
     
     def close_spider(self, spider):
@@ -134,12 +99,12 @@ class MySQLPipeline:
         spider.logger.info(f'MySQL存储完成: 新增 {self.inserted_count} 条，重复 {self.duplicate_count} 条')
     
     def _record_crawl_task_start(self, spider):
-        """记录爬取任务开始"""
+        """Record crawl task start"""
         try:
             if not self.connection or not self.cursor:
                 return
             
-            # 从spider获取任务信息
+            # Get task information from spider
             task_name = getattr(spider, 'name', 'unknown_spider')
             source_url = getattr(spider, 'start_urls', [''])[0] if hasattr(spider, 'start_urls') else ''
             crawl_mode = getattr(spider, 'crawl_mode', 'smart')
@@ -153,15 +118,15 @@ class MySQLPipeline:
             self.connection.commit()
             
         except Exception as e:
-            spider.logger.error(f'记录爬取任务开始失败: {e}')
+            spider.logger.error(f'Failed to record crawl task start: {e}')
     
     def _record_crawl_task_end(self, spider):
-        """记录爬取任务结束"""
+        """Record crawl task end"""
         try:
             if not self.connection or not self.cursor:
                 return
             
-            # 更新任务状态
+            # Update task status
             task_name = getattr(spider, 'name', 'unknown_spider')
             total_links = self.inserted_count + self.duplicate_count
             
@@ -176,13 +141,13 @@ class MySQLPipeline:
             self.connection.commit()
             
         except Exception as e:
-            spider.logger.error(f'记录爬取任务结束失败: {e}')
+            spider.logger.error(f'Failed to record crawl task end: {e}')
     
     def process_item(self, item, spider):
-        """处理每个item，存储到MySQL数据库"""
+        """Process each item and store in MySQL database"""
         adapter = ItemAdapter(item)
         
-        # 提取数据
+        # Extract data
         url = adapter.get('url', '').strip()
         text = adapter.get('text', '').strip()
         source_url = adapter.get('source_url', '').strip()
@@ -190,16 +155,16 @@ class MySQLPipeline:
         if not url:
             return item
         
-        # 从source_url提取来源网站名称
-        source = self._extract_source_name(source_url)
+        # Extract source website name from source_url
+        source = URLUtils.extract_source_name(source_url)
         
         try:
-            # 检查连接是否有效
+            # Check if connection is valid
             if not self.connection or not self.cursor:
-                spider.logger.warning("数据库连接已断开，尝试重新连接")
+                spider.logger.warning("Database connection lost, attempting to reconnect")
                 self.open_spider(spider)
             
-            # 插入数据，使用ON DUPLICATE KEY UPDATE避免重复
+            # Insert data, use ON DUPLICATE KEY UPDATE to avoid duplicates
             sql = """
             INSERT INTO news_links (url, text, source, source_url, created_at)
             VALUES (%s, %s, %s, %s, %s)
@@ -212,19 +177,19 @@ class MySQLPipeline:
             
             self.cursor.execute(sql, (url, text, source, source_url, datetime.now()))
             
-            # 检查是否是新插入的记录
+            # Check if it's a new insert
             if self.cursor.rowcount == 1:
                 self.inserted_count += 1
             elif self.cursor.rowcount == 2:
                 self.duplicate_count += 1
             
-            # 每50条记录提交一次（减少提交频率）
+            # Commit every 50 records (reduce commit frequency)
             if (self.inserted_count + self.duplicate_count) % 50 == 0:
                 self.connection.commit()
-                spider.logger.info(f'已提交 {self.inserted_count + self.duplicate_count} 条记录到数据库')
+                spider.logger.info(f'Committed {self.inserted_count + self.duplicate_count} records to database')
                 
         except Exception as e:
-            spider.logger.error(f'存储数据到MySQL失败: {e}, URL: {url}')
+            spider.logger.error(f'Failed to store data to MySQL: {e}, URL: {url}')
             try:
                 if self.connection:
                     self.connection.rollback()
@@ -232,50 +197,10 @@ class MySQLPipeline:
                 pass
         
         return item
-    
-    def _extract_source_name(self, source_url):
-        """从配置文件或URL中提取网站名称"""
-        if not source_url:
-            return 'Unknown'
-        
-        # 首先尝试从配置文件中匹配
-        try:
-            parsed = urlparse(source_url)
-            source_domain = parsed.netloc.lower()
-            
-            # 移除www前缀和端口号进行匹配
-            if source_domain.startswith('www.'):
-                source_domain = source_domain[4:]
-            if ':' in source_domain:
-                source_domain = source_domain.split(':')[0]
-            
-            # 在配置文件中查找匹配的网站
-            for site in self.site_config:
-                site_url = site.get('url', '')
-                if site_url:
-                    site_parsed = urlparse(site_url)
-                    site_domain = site_parsed.netloc.lower()
-                    
-                    # 移除www前缀和端口号
-                    if site_domain.startswith('www.'):
-                        site_domain = site_domain[4:]
-                    if ':' in site_domain:
-                        site_domain = site_domain.split(':')[0]
-                    
-                    # 如果域名匹配，返回配置的名称
-                    if source_domain == site_domain:
-                        return site.get('name', site_domain)
-            
-            # 如果没有在配置文件中找到，返回域名
-            return source_domain
-            
-        except Exception as e:
-            print(f"⚠️ 提取网站名称失败: {e}")
-            return 'Unknown'
 
 
 class RedisCachePipeline:
-    """Redis缓存Pipeline - 用于缓存已处理的URL，避免重复处理"""
+    """Redis cache pipeline - for caching processed URLs to avoid duplicate processing"""
     
     def __init__(self):
         self.redis_config = RedisConfig()
