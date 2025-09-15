@@ -19,8 +19,8 @@ class Settings:
         # Database settings
         self.MYSQL_HOST = os.getenv('MYSQL_HOST', 'localhost')
         self.MYSQL_PORT = int(os.getenv('MYSQL_PORT', '3306'))
-        self.MYSQL_USER = os.getenv('MYSQL_USER', 'root')
-        self.MYSQL_PASSWORD = os.getenv('MYSQL_PASSWORD', '')
+        self.MYSQL_USER = os.getenv('MYSQL_USER', 'admin')
+        self.MYSQL_PASSWORD = os.getenv('MYSQL_PASSWORD', 'Smopvoke@votoka3')
         self.MYSQL_DATABASE = os.getenv('MYSQL_DATABASE', 'infograb_db')
         
         # Redis settings
