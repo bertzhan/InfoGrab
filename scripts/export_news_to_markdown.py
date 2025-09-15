@@ -17,7 +17,7 @@ from utils.text_utils import TextUtils
 from utils.url_utils import URLUtils
 
 
-def get_news_data(hours=168):
+def get_news_data(hours=168, source_filter=None):
     """Get news data from database for the last specified hours"""
     db_config = DatabaseConfig()
     
@@ -29,15 +29,42 @@ def get_news_data(hours=168):
         end_date = datetime.now()
         start_date = end_date - timedelta(hours=hours)
         
-        # Query SQL
-        sql = """
-        SELECT url, text, source, source_url, created_at, updated_at
-        FROM news_links 
-        WHERE created_at >= %s AND created_at <= %s
-        ORDER BY created_at DESC, source, text
-        """
+        # Query SQL with optional source filter
+        if source_filter:
+            # Parse source filter - support comma-separated values
+            if isinstance(source_filter, str):
+                sources = [s.strip() for s in source_filter.split(',') if s.strip()]
+            else:
+                sources = [source_filter]
+            
+            if len(sources) == 1:
+                # Single source
+                sql = """
+                SELECT url, text, source, source_url, created_at, updated_at
+                FROM news_links 
+                WHERE created_at >= %s AND created_at <= %s AND source = %s
+                ORDER BY created_at DESC, source, text
+                """
+                cursor.execute(sql, (start_date, end_date, sources[0]))
+            else:
+                # Multiple sources
+                placeholders = ','.join(['%s'] * len(sources))
+                sql = f"""
+                SELECT url, text, source, source_url, created_at, updated_at
+                FROM news_links 
+                WHERE created_at >= %s AND created_at <= %s AND source IN ({placeholders})
+                ORDER BY created_at DESC, source, text
+                """
+                cursor.execute(sql, [start_date, end_date] + sources)
+        else:
+            sql = """
+            SELECT url, text, source, source_url, created_at, updated_at
+            FROM news_links 
+            WHERE created_at >= %s AND created_at <= %s
+            ORDER BY created_at DESC, source, text
+            """
+            cursor.execute(sql, (start_date, end_date))
         
-        cursor.execute(sql, (start_date, end_date))
         results = cursor.fetchall()
         
         cursor.close()
@@ -45,6 +72,12 @@ def get_news_data(hours=168):
         
         print(f"✅ Successfully retrieved {len(results)} news items")
         print(f"📅 Time range: {start_date.strftime('%Y-%m-%d %H:%M:%S')} to {end_date.strftime('%Y-%m-%d %H:%M:%S')}")
+        if source_filter:
+            if isinstance(source_filter, str) and ',' in source_filter:
+                sources = [s.strip() for s in source_filter.split(',') if s.strip()]
+                print(f"🔍 Source filter: {', '.join(sources)}")
+            else:
+                print(f"🔍 Source filter: {source_filter}")
         
         return results
         
@@ -105,12 +138,18 @@ def main():
   python export_news_to_markdown.py 24 -o ./my_exports  # 导出最近24小时的新闻到指定目录
   python export_news_to_markdown.py 168 --no-dedup  # 导出最近168小时的新闻，禁用去重
   python export_news_to_markdown.py 168 --preview  # 预览模式，查看统计信息
+  python export_news_to_markdown.py 168 -s "华尔街日报"  # 仅导出华尔街日报的新闻
+  python export_news_to_markdown.py 24 -s "新华网" --preview  # 预览新华网最近24小时的新闻
+  python export_news_to_markdown.py 168 -s "36氪,新华网"  # 导出36氪和新华网的新闻
+  python export_news_to_markdown.py 24 -s "财新网,FT中文网,哈佛商业评论" --preview  # 预览多个网站的新闻
         """
     )
     
     parser.add_argument('hours', type=int, help='导出最近多少小时的新闻数据')
     parser.add_argument('-o', '--output', default='./InfoLog/log', 
                        help='输出目录 (默认: ./InfoLog/log，文件将按年月组织)')
+    parser.add_argument('-s', '--source', type=str, 
+                       help='指定新闻网站名称，支持多个网站用逗号分隔，如：华尔街日报、新华网、36氪等')
     parser.add_argument('--preview', action='store_true', 
                        help='预览模式，只显示统计信息，不生成文件')
     parser.add_argument('--no-dedup', action='store_true', 
@@ -126,10 +165,16 @@ def main():
     print("=" * 50)
     print(f"📅 导出范围: 最近 {args.hours} 小时")
     print(f"📁 输出目录: {args.output}")
+    if args.source:
+        if ',' in args.source:
+            sources = [s.strip() for s in args.source.split(',') if s.strip()]
+            print(f"🔍 新闻来源: {', '.join(sources)} ({len(sources)} 个网站)")
+        else:
+            print(f"🔍 新闻来源: {args.source}")
     print()
     
     # 获取新闻数据
-    news_data = get_news_data(args.hours)
+    news_data = get_news_data(args.hours, args.source)
     
     if not news_data:
         print("❌ 没有找到符合条件的新闻数据")
