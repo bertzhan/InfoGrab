@@ -200,3 +200,4 @@ class BaseSpider(scrapy.Spider):
     def closed(self, reason):
         """Called when spider is closed."""
         self.logger.info(f"Spider closed: {reason}")
+

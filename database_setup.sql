@@ -37,8 +37,3 @@ CREATE TABLE IF NOT EXISTS crawl_tasks (
     INDEX idx_status (status),
     INDEX idx_start_time (start_time)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='爬取任务记录表';
-
--- 插入示例数据（可选）
--- INSERT INTO news_links (url, text, source, source_url) VALUES 
--- ('https://example.com/news1', '示例新闻标题1', '示例网站', 'https://example.com'),
--- ('https://example.com/news2', '示例新闻标题2', '示例网站', 'https://example.com');

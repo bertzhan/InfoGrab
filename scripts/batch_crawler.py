@@ -83,6 +83,9 @@ def run_single_crawl(site_config, global_settings):
     # 修改命令，使用绝对路径
     cmd[1] = str(run_spider_path)
     
+    # 初始化result变量
+    result = None
+    
     try:
         print(f"🚀 执行命令: {' '.join(cmd)}")
         print("-" * 40)
@@ -110,10 +113,13 @@ def run_single_crawl(site_config, global_settings):
             
     except subprocess.TimeoutExpired:
         print("⏰ 爬取超时（5分钟）")
+        return False
     except Exception as e:
         print(f"❌ 爬取出错: {e}")
+        return False
     
-    return result.returncode == 0
+    # 只有在result被成功定义时才检查returncode
+    return result is not None and result.returncode == 0
 
 
 def main():

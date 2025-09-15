@@ -190,3 +190,4 @@ class RedisConfig:
         except Exception as e:
             print(f"获取缓存统计失败: {e}")
             return None
+
